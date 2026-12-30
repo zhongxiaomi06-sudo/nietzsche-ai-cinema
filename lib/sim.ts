@@ -66,6 +66,7 @@ export type SimResult = {
   events: SimEvent[];
   micro: string[];
   deltas: State;
+  actorDeltas: State;
   godDeltas: State;
   worldMood: number;
   narrative: string;
@@ -144,6 +145,16 @@ function thresholdForces(state: State, t: number): { d: State; note?: string } {
   return { d, note };
 }
 
+// Editorial intensity bands for the vocabulary in twinWorld.data. Each actor
+// contributes one seeded vote. New or missing words use the quiet middle band.
+const MOOD_INTENSITY = new Map<string, number>();
+for (const [score, words] of [
+  [0.14, "孤绝 岑寂 疏离 孤高 寂然 遥寂 静默 铁冷 冷漠 淡漠 木然 钝滞 噤声 空洞 幽暗 （无声） （沉默）"],
+  [0.38, "冷峻 释然 隐忍 游离 清冷 疏淡 矜持 端凝 沉静 笃定 恭敬 细致 谦卑 静水 审慎 苍冷 清明 开阔 清朗 远意 澄明 例行 滞重 承负 （遥远） 漠然 疏阔 不明 薄利 （昏沉） 昏昧 （回响） 悠远 缥缈 空响 凛冽 幽回 端庄 清寂 敛静 苍静 笃厚 客气 疏冷 淡然 茫茫 事后 苍茫"],
+  [0.58, "悲悯 筹划 护短 掌控 得意 含笑 怅然 凛然 黯然 关切 警觉 忧悒 温厚 涩暗 警醒 推崇 不耐 粗粝 沉郁 温柔 忧心 慈悯 牵念 迟疑 算计 踌躇 窒闷 华美 余怒 矜傲 排他 执拗 含情 温润 怅惘 怀旧 慈和 惋惜 眩晕 （侵蚀）"],
+  [0.94, "灼热 狂喜 焦灼 热忱 噬咬 灼痛 喧起 激昂 炽烈 狂热 （躁动） 轰鸣 噬人"],
+] as const) for (const word of words.split(" ")) MOOD_INTENSITY.set(word, score);
+
 function localSim(
   w: World,
   DIMS: Dim[],
@@ -171,7 +182,7 @@ function localSim(
   const godDeltas: State = {};
   DIMS.forEach((d) => (deltas[d.k] = 0));
   const scale = t >= 8 ? 1.6 : 1;
-  let mood = 0.3;
+  let mood = 0;
   // Multi-agent: seed each agent's activation this act (0..1). On-stage actors start high.
   const activation: Record<string, number> = {};
   const onStage = new Set(actors.map((a) => a.id));
@@ -179,7 +190,7 @@ function localSim(
     const acts = pickN(AB[a.id] || [], 2, hseed(String(seed) + ":act:" + t + ":" + a.id));
     const monos = pickN(MB[a.id] || [], 2, hseed(String(seed) + ":mono:" + t + ":" + a.id));
     const mo = pickN(MOOD[a.id] || ["静水"], 1, hseed(String(seed) + ":m:" + t + ":" + a.id))[0];
-    mood = typeof mo === "number" ? mo : mood;
+    mood += MOOD_INTENSITY.get(mo) ?? 0.38;
     actorOut.push({
       id: a.id,
       name: a.name,
@@ -211,48 +222,54 @@ function localSim(
     const pool = MC[id] || MC["epoch"] || [];
     if (pool.length) micro.push(pool[(t * 5 + i * 2) % pool.length]);
   }
+  const actorDeltas = { ...deltas };
   // god-view → eight-dimension deltas
   if (god && god.trim()) {
     events.push({ who: "上帝视角", text: god.trim(), kind: "god" });
     const g = god;
-    if (/写|作|思|想|书|文|哲|超人|重估/.test(g)) deltas.thought += 5;
+    const direct: State = Object.fromEntries(DIMS.map(d => [d.k, 0]));
+    // "不再写作" in the rest preset must not count as continued writing.
+    const writing = g.replace(/不再写作|停止写作|放弃写作|不写作|不写书/g, "");
+    if (/写|作|思|想|书|文|哲|超人|重估/.test(writing)) direct.thought += 5;
+    if (/静养|休养|疗养|休息/.test(g)) direct.health += 5;
     if (/爱|友|聚|笑|亲|莎|和|温|柔|抱/.test(g)) {
-      deltas.love += 5;
-      deltas.solitude -= 3;
+      direct.love += 5;
+      direct.solitude -= 3;
     }
     if (/病|痛|倒|晕|疯|漂流|衰|弱/.test(g)) {
-      deltas.health -= 5;
-      deltas.suffering += 3;
+      direct.health -= 5;
+      direct.suffering += 3;
     }
     if (/旅|走|山|湖|野|离|放|去|转|远|漂/.test(g)) {
-      deltas.freedom += 5;
-      deltas.solitude += 2;
+      direct.freedom += 5;
+      direct.solitude += 2;
     }
     if (/争|战|锤|抗|怒|雷|枪|钉|决裂|反|叛/.test(g)) {
-      deltas.will += 5;
-      deltas.suffering += 2;
+      direct.will += 5;
+      direct.suffering += 2;
     }
     if (/信|神|祷|灵|马|静|隐|蛰|默|修/.test(g)) {
-      deltas.suffering -= 3;
-      deltas.love += 2;
+      direct.suffering -= 3;
+      direct.love += 2;
     }
-    if (/名|声|刊|版|欧洲|推介|惊雷|誉|盛/.test(g)) deltas.fame += 5;
+    if (/名|声|刊|版|欧洲|推介|惊雷|誉|盛/.test(g)) direct.fame += 5;
     if (/烧|弃|忘|封|沉默|收起|隐退|归隐/.test(g)) {
-      deltas.freedom += 3;
-      deltas.suffering += 1;
+      direct.freedom += 3;
+      direct.suffering += 1;
     }
-    deltas.freedom += 3;
-    const hit = DIMS.reduce((a, d) => a + Math.abs(deltas[d.k] || 0), 0);
+    direct.freedom += 3;
+    const hit = DIMS.reduce((a, d) => a + Math.abs(direct[d.k] || 0), 0);
     if (hit < 8) {
       const dir = /不|无|未|没|拒绝|停止|放弃|熄灭/.test(g) ? -1 : 1;
-      deltas.will += dir * 4;
-      deltas.freedom += dir * 4;
-      deltas.thought += dir * 3;
-      deltas.solitude += -dir * 3;
+      direct.will += dir * 4;
+      direct.freedom += dir * 4;
+      direct.thought += dir * 3;
+      direct.solitude += -dir * 3;
     }
     DIMS.forEach((d) => {
-      const v = deltas[d.k];
+      const v = direct[d.k];
       if (v) godDeltas[d.k] = v;
+      deltas[d.k] += v;
     });
     // A god-edit lights up Nietzsche and anyone whose name/keywords appear.
     activation["nietzsche"] = 1;
@@ -352,8 +369,9 @@ function localSim(
     events,
     micro,
     deltas,
+    actorDeltas,
     godDeltas,
-    worldMood: Number((mood * 0.6 + 0.2).toFixed(3)),
+    worldMood: actors.length ? Number((mood / actors.length).toFixed(3)) : 0.38,
     narrative,
     emergent,
     agents,
@@ -371,7 +389,7 @@ export function simTrajectory(w: World, DIMS: Dim[], godObj: Record<number, stri
   DIMS.forEach((d) => (carried[d.k] = 0));
   let forked = false;
   for (let t = 0; t < n; t++) {
-    const g = godObj[t] || "";
+    const g = godObj[t]?.trim() || "";
     const res = localSim(w, DIMS, t, state, READER_SEED, g);
     const step: State = { ...res.deltas };
     if (forked) {
@@ -588,9 +606,12 @@ const GAMBIT_PHRASE: Record<GambitAction, (name: string) => string> = {
 export function gambitToGod(w: World, interventions: Record<string, GambitAction>): string {
   const ids = Object.keys(interventions);
   if (!ids.length) return "";
-  const parts = ids.map((id) => {
-    const name = w.agents.find((a) => a.id === id)?.name || id;
-    return GAMBIT_PHRASE[interventions[id]](name);
+  // Group multiple actors sharing an action so even all 23 targets fit the
+  // same limit as free-text edits and can be replayed without truncation.
+  const parts = GAMBIT_ACTIONS.flatMap(action => {
+    const names = ids.filter(id => interventions[id] === action)
+      .map(id => w.agents.find(a => a.id === id)?.name || id);
+    return names.length ? [GAMBIT_PHRASE[action](names.join("、"))] : [];
   });
   // Fold into one clause; the parser scans the whole string for trigger words.
   return `在这一幕，尼采${parts.join("；又")}——关系网就此重组，命运随之偏转。`;

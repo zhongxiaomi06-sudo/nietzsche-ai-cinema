@@ -1,20 +1,20 @@
 "use client";
-import { useEffect, useState } from "react";
+import { callTwin } from "@/lib/ai";
+import { useFocus } from "./useFocus";
+import { useEffect, useRef, useState } from "react";
 import type { Agent } from "@/lib/world";
 import { useI18n } from "@/lib/i18n";
 
 // Inner-world card for a relation-graph agent — surfaces the deep psyche data,
 // plus a "let them speak" CTA that voices one AI line in-character.
-export function AgentCard({ agent, onClose }: { agent: Agent | null; onClose: () => void }) {
+export function AgentCard({ agent, chapter, onClose }: { agent: Agent | null; chapter: number; onClose: () => void }) {
   const { t } = useI18n();
   const [voiceState, setVoiceState] = useState<"idle" | "loading" | "done" | "fail">("idle");
   const [line, setLine] = useState("");
 
-  // reset when the selected agent changes
-  useEffect(() => {
-    setVoiceState("idle");
-    setLine("");
-  }, [agent?.id]);
+  const ref = useFocus<HTMLDivElement>(true, onClose);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
 
   if (!agent) return null;
   const p = agent.psyche || {};
@@ -32,29 +32,18 @@ export function AgentCard({ agent, onClose }: { agent: Agent | null; onClose: ()
   const speak = async () => {
     setVoiceState("loading");
     setLine("");
-    try {
-      const r = await fetch("/api/agent-voice", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          agent: { name: agent.name, role: agent.role, voice: agent.voice, relToN: agent.relToN, psyche: agent.psyche },
-        }),
-      });
-      const j = await r.json().catch(() => ({ ok: false }));
-      if (j.ok && j.content) {
-        setLine(j.content);
-        setVoiceState("done");
-      } else {
-        setVoiceState("fail");
-      }
-    } catch {
-      setVoiceState("fail");
-    }
+    active.current?.abort();
+    const job = new AbortController();
+    active.current = job;
+    const answer = await callTwin("voice", chapter, {}, job.signal, {agentId: agent.id});
+    if (job.signal.aborted) return;
+    setLine(answer ?? "");
+    setVoiceState(answer ? "done" : "fail");
   };
 
   return (
     <div className="agent-scrim" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="agent-card" role="dialog" aria-modal="true">
+      <div ref={ref} className="agent-card" role="dialog" aria-modal="true">
         <button className="agent-close" onClick={onClose} aria-label="close">
           ✕
         </button>
@@ -84,6 +73,7 @@ export function AgentCard({ agent, onClose }: { agent: Agent | null; onClose: ()
 
         {/* AI voice — let this figure speak one line */}
         <div className="agent-voice">
+          <p className="source-tag">角色心理与独白为文学虚构，非原著引文</p>
           {voiceState === "done" && line && (
             <div className="agent-line">
               <span className="agent-quote">“</span>

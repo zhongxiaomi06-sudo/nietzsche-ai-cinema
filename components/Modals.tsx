@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useFocus } from "./useFocus";
+import { QUESTION_LIMIT, CHOICE_LIMIT } from "@/lib/input";
 import { BRANCHES } from "@/lib/world";
 import { useI18n } from "@/lib/i18n";
 
@@ -21,23 +23,24 @@ export function GodModal({
   useEffect(() => {
     setText(initial);
   }, [initial, open]);
+  const ref = useFocus<HTMLDivElement>(open, onCancel);
   const branches = BRANCHES[idx] || [];
   return (
     <div className={`modal ${open ? "show" : ""}`} onClick={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className="m-box">
+      <div className="m-box" ref={ref} role="dialog" aria-modal="true" aria-label="改写这一幕">
         <h3>{t("god.title")}</h3>
         <p className="m-sub">{t("god.sub")}</p>
-        <textarea className="god-text" value={text} onChange={(e) => setText(e.target.value)} placeholder="例如：让他放下笔，在山间静养……" />
+        <textarea data-focus aria-label="改写内容" maxLength={CHOICE_LIMIT} className="god-text" value={text} onChange={(e) => setText(e.target.value)} placeholder="例如：让他放下笔，在山间静养……" />
         <div className="chips">
           {branches.map((b, k) => (
-            <span className="chip" key={k} onClick={() => setText(b.v)}>
+            <button className="chip" key={k} onClick={() => setText(b.v)}>
               {b.l}
-            </span>
+            </button>
           ))}
         </div>
         <div className="actions">
-          <button className="btn fork" onClick={() => onApply(text.trim())}>
-            {t("god.apply")}
+          <button className="btn fork" disabled={!initial && !text.trim()} onClick={() => onApply(text.trim())}>
+            {!text.trim() && initial ? "清空本幕" : t("god.apply")}
           </button>
           <button className="btn" onClick={onCancel}>
             {t("god.cancel")}
@@ -65,6 +68,7 @@ export function DialogModal({
 }) {
   const { t } = useI18n();
   const [val, setVal] = useState("");
+  const ref = useFocus<HTMLDivElement>(open,onClose);
   const logRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
@@ -77,7 +81,8 @@ export function DialogModal({
   };
   return (
     <div className={`modal ${open ? "show" : ""}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="m-box">
+      <div className="m-box" ref={ref} role="dialog" aria-modal="true" aria-label="与尼采对话">
+        <button className="modal-close" onClick={onClose} aria-label="关闭">✕</button>
         <h3>{t("dialog.title")}</h3>
         <p className="m-sub">{t("dialog.sub")}</p>
         <div className="chat-log" ref={logRef}>
@@ -105,11 +110,11 @@ export function DialogModal({
           )}
         </div>
         <div className="chat-row">
-          <textarea
+          <textarea data-focus aria-label="问题" maxLength={QUESTION_LIMIT}
             value={val}
             onChange={(e) => setVal(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 send();
               }

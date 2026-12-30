@@ -1,45 +1,43 @@
-import { NextRequest } from "next/server";
-import { pool } from "@/lib/db";
+import { getPool } from "@/lib/db";
+import { displayFeedback, isChapter, validScore } from "@/lib/input";
+import { boundedJSON, failure } from "@/lib/request";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// Reader feedback wall, backed by the Eazo managed PostgreSQL database.
-// Public, anonymous submissions — no per-user auth required for this experience.
 export async function GET() {
   try {
+    const pool = getPool();
+    if (!pool) return failure("disabled", 503);
     const { rows } = await pool.query(
-      "SELECT role, score, text, chapter, EXTRACT(EPOCH FROM created_at) * 1000 AS _t FROM feedback ORDER BY created_at ASC LIMIT 200",
+      "SELECT role, score, text, chapter, EXTRACT(EPOCH FROM created_at) * 1000 AS _t FROM feedback ORDER BY created_at DESC NULLS LAST LIMIT 12",
     );
-    return Response.json(
-      rows.map((r) => ({
-        role: r.role,
-        score: Number(r.score),
-        text: r.text,
-        chapter: Number(r.chapter),
-        _t: Number(r._t),
-      })),
-    );
+    return Response.json(displayFeedback(rows));
   } catch {
-    return Response.json([], { status: 200 });
+    return failure("db", 500);
   }
 }
 
-export async function POST(request: NextRequest) {
-  const data = await request.json().catch(() => null);
-  if (!data || typeof data.text !== "string" || !data.text.trim()) {
-    return Response.json({ ok: false, error: "bad-json" }, { status: 400 });
+export async function POST(request: Request) {
+  let data;
+  try {
+    data = await boundedJSON(request, 4096);
+  } catch (e) {
+    return failure("invalid", e instanceof RangeError ? 413 : 400);
+  }
+  if (!data || typeof data.text !== "string" || !data.text.trim() || data.text.length > 500
+    || !validScore(data.score) || !isChapter(data.chapter)
+    || (data.role !== undefined && (typeof data.role !== "string" || data.role.length > 60))) {
+    return failure("invalid", 400);
   }
   try {
+    const pool = getPool();
+    if (!pool) return failure("disabled", 503);
     await pool.query("INSERT INTO feedback (role, score, text, chapter) VALUES ($1, $2, $3, $4)", [
-      String(data.role || "读者").slice(0, 60),
-      Number(data.score) || 0,
-      String(data.text).slice(0, 500),
-      Number(data.chapter) || 0,
+      data.role?.trim() || "读者", data.score, data.text.trim(), data.chapter,
     ]);
-    const { rows } = await pool.query("SELECT COUNT(*)::int AS c FROM feedback");
-    return Response.json({ ok: true, count: rows[0].c });
+    return Response.json({ ok: true });
   } catch {
-    return Response.json({ ok: false, error: "db" }, { status: 500 });
+    return failure("db", 500);
   }
 }

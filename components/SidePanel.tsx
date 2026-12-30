@@ -1,8 +1,9 @@
 "use client";
+import { useFocus } from "./useFocus";
 import { useState } from "react";
 import type { Dim } from "@/lib/world";
 import { DCOLOR, BRANCHES } from "@/lib/world";
-import { clamp, type Frame, scholarsFor, type GambitAction } from "@/lib/sim";
+import { type Frame, scholarsFor, type GambitAction } from "@/lib/sim";
 import type { World } from "@/lib/world";
 import { Radar, Traj } from "./Viz";
 import { RelationGraph } from "./RelationGraph";
@@ -37,6 +38,7 @@ export function SidePanel({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [graphMode, setGraphMode] = useState<"live" | "gambit">("live");
   const [interventions, setInterventions] = useState<Record<string, GambitAction>>({});
+  const ref = useFocus<HTMLElement>(open, onClose);
   const cur = ch[idx];
   if (!cur) return null;
   const curState = cur.state;
@@ -60,44 +62,29 @@ export function SidePanel({
 
   return (
     <>
-    <aside className={`side ${open ? "open" : ""}`} aria-hidden={!open}>
+    <aside ref={ref} role="dialog" aria-modal="true" aria-label="八维对照" className={`side ${open ? "open" : ""}`} aria-hidden={!open}>
       <button className="side-close" onClick={onClose} title="收起">
         ✕
       </button>
-      <div className="side-h">{t("panel.vector")}</div>
+      <div className="side-h">第 {idx+1} 章 · 八维对照</div>
+      <div className="comparison-note">同一初始世界 · 种子 1888。人物与干预两列是本幕的直接增量。原线和当前值另计关系、前幕传导及上下限。</div>
+      <table className="comparison">
+        <thead><tr><th>维度</th><th>人物</th><th>干预</th><th>原线</th><th>当前</th><th>差值</th></tr></thead>
+        <tbody>{dims.map(d => {
+          const delta = Number((curState[d.k] - baseState[d.k]).toFixed(1));
+          const signed = (v: number) => (v > 0 ? "+" : "") + Number(v.toFixed(1));
+          return <tr key={d.k}>
+            <th scope="row" style={{color:DCOLOR[d.k]}}>{d.name}</th>
+            <td>{signed(cur.res.actorDeltas[d.k])}</td>
+            <td>{signed(cur.godDeltas[d.k] || 0)}</td>
+            <td>{baseState[d.k].toFixed(1)}</td>
+            <td>{curState[d.k].toFixed(1)}</td>
+            <td className={delta > 0 ? "up" : delta < 0 ? "down" : ""}>{signed(delta)}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+      <div className="comparison-note">原线不加干预。每次干预的 32% 会传入此后的每一幕。数值取一位小数。</div>
       <Radar dims={dims} state={curState} baseState={baseState} />
-      <div className="rail-dims">
-        {dims.map((d) => {
-          const v = clamp(curState[d.k]);
-          return (
-            <div className="rd" key={d.k}>
-              <span className="lab">{d.name}</span>
-              <span className="bar">
-                <i style={{ width: `${Math.max(4, v)}%`, background: DCOLOR[d.k] }} />
-              </span>
-              <span className="val">{v}</span>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="side-h" style={{ marginTop: 14 }}>
-        {t("panel.delta")}
-      </div>
-      <div className="delta-box">
-        {dims.map((d) => {
-          const v = Math.round((curState[d.k] || 0) - (baseState[d.k] || 0));
-          const cls = v > 0 ? "up" : v < 0 ? "down" : "flat";
-          const label = v === 0 ? "±0" : v > 0 ? `▲ +${v}` : `▼ ${v}`;
-          return (
-            <div className="dd" key={d.k}>
-              <span>{d.name}</span>
-              <span className={`dval ${cls}`}>{label}</span>
-            </div>
-          );
-        })}
-      </div>
-
       <div className="side-h" style={{ marginTop: 14 }}>
         {t("panel.traj")}
       </div>
@@ -197,7 +184,7 @@ export function SidePanel({
         </div>
       )}
     </aside>
-    {selectedAgent && <AgentCard agent={selectedAgent} onClose={() => setSelectedId(null)} />}
+    {selectedAgent && <AgentCard key={selectedAgent.id} chapter={idx} agent={selectedAgent} onClose={() => setSelectedId(null)} />}
     </>
   );
 }

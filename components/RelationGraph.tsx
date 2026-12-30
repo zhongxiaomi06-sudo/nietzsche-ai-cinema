@@ -126,6 +126,12 @@ export function RelationGraph({
         return (
           <g
             key={nd.id}
+            role="button"
+            tabIndex={0}
+            aria-label={nd.name}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect?.(nd.id); }
+            }}
             style={{ transition: "opacity .5s", cursor: onSelect ? "pointer" : "default" }}
             opacity={isNz ? 1 : inGambit ? 0.45 + heat * 0.55 : 0.35 + nd.a * 0.65}
             onClick={() => onSelect?.(nd.id)}

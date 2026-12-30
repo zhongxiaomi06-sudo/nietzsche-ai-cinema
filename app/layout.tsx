@@ -1,23 +1,9 @@
 import type { Metadata, Viewport } from "next";
-import { Noto_Serif_SC, Noto_Sans_SC } from "next/font/google";
 import Script from "next/script";
 import { PreviewInspector } from "@/components/eazo/preview-inspector";
 import "./globals.css";
 
 const INSPECTOR_ENABLED = process.env.NEXT_PUBLIC_EAZO_INSPECTOR === "1";
-
-const serif = Noto_Serif_SC({
-  weight: ["300", "400", "600", "700", "900"],
-  subsets: ["latin"],
-  variable: "--font-serif-sc",
-  display: "swap",
-});
-const sans = Noto_Sans_SC({
-  weight: ["300", "400", "500", "700"],
-  subsets: ["latin"],
-  variable: "--font-sans-sc",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "尼采 · 最后的十二年",
@@ -38,13 +24,13 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="zh">
-      <body className={`${serif.variable} ${sans.variable}`}>
+      <body>
         {children}
-        <Script
+        {APP_ID && process.env.NEXT_PUBLIC_EAZO_BRANDING === "1" && <Script
           src="https://cdn.eazo.ai/branding/eazo-brand-banner.js"
           strategy="afterInteractive"
           data-eazo-app-id={APP_ID}
-        />
+        />}
         {INSPECTOR_ENABLED && <PreviewInspector />}
       </body>
     </html>

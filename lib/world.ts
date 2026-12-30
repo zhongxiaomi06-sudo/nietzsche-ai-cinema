@@ -99,11 +99,51 @@ export const BRANCHES: { l: string; v: string }[][] = [
 
 let _worldCache: World | null = null;
 
-export async function loadWorld(): Promise<World> {
-  if (_worldCache) return _worldCache;
-  const r = await fetch("/twinWorld.data", { cache: "force-cache" });
-  if (!r.ok) throw new Error("HTTP " + r.status);
-  const w = (await r.json()) as World;
-  _worldCache = w;
+export function validateWorld(value: unknown): World {
+  const w = value as World;
+  const words = (a: unknown) => Array.isArray(a) && a.every(x => typeof x === "string");
+  const optionalText = (s: unknown) => s === undefined || typeof s === "string";
+  const validBank = (b: Record<string, unknown[]>) =>
+    !!b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).length > 0 && Object.values(b).every(words);
+  const keys = Object.keys(DCOLOR);
+  const agents = new Set(Array.isArray(w?.agents) ? w.agents.map(a => a?.id) : []);
+  if (!agents.has("nietzsche") || !w.agents.every(a => a && typeof a.id === "string" && typeof a.name === "string"
+      && [a.role, a.initials, a.bio, a.relToN, a.voice].every(optionalText)
+      && (!a.traits || words(a.traits)) && (!a.psyche || Object.entries(a.psyche).every(([key,v]) => key === "ties" ? words(v) : typeof v === "string")))
+    || !Array.isArray(w.dims) || w.dims.length !== keys.length
+    || !keys.every(k => Number.isFinite(w.base?.[k]) && w.dims.some(d => d?.k === k && typeof d.name === "string"))
+    || !Array.isArray(w.chronology) || w.chronology.length !== BRANCHES.length
+    || !w.chronology.every((c, i) => c?.tick === i && words([c.date, c.label, c.event]) && Array.isArray(c.actors)
+      && c.actors.length && c.actors.every(id => agents.has(id)))
+    || !Array.isArray(w.graph) || !w.graph.every(e => e && agents.has(e.from) && agents.has(e.to) && Number.isFinite(e.weight))
+    || !Array.isArray(w.worldThemes) || !w.worldThemes.every(t => typeof t?.name === "string")
+    || !Array.isArray(w.scholarship) || !w.scholarship.every(s => s && words([s.topic,s.finding])
+      && (!s.sources || words(s.sources)) && (!s.acts || Array.isArray(s.acts)))
+    || !w.sim || ![w.sim.actionBank,w.sim.monologueBank,w.sim.micro,w.sim.moodBank].every(validBank)
+    || !w.sim.effects || typeof w.sim.effects !== "object" || !Object.keys(w.sim.effects).length
+    || !Object.values(w.sim.effects).every(group => Array.isArray(group)
+      && group.every(e => e && Object.values(e).every(Number.isFinite)))) {
+    throw new Error("世界文件缺少必要的章节、人物或推演数据");
+  }
   return w;
+}
+
+export async function loadWorld(signal?: AbortSignal): Promise<World> {
+  if (_worldCache) return _worldCache;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const timer = setTimeout(cancel, 8000);
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    signal?.throwIfAborted();
+    const r = await fetch("/twinWorld.data", { cache: "no-store", signal: controller.signal });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const data = validateWorld(await r.json());
+    controller.signal.throwIfAborted();
+    _worldCache = data;
+    return data;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
+  }
 }

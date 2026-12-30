@@ -1,158 +1,139 @@
 "use client";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n";
+import { displayFeedback, validScore, type Fb } from "@/lib/input";
+import { DRAFT_KEY } from "@/lib/session";
+import type { Report } from "@/lib/ai";
+import { useFocus } from "./useFocus";
 
-export type Fb = { role: string; score: number; text: string; chapter: number; _t?: number };
-
-export function FeedbackModal({
-  open,
-  wall,
-  onClose,
-  onSubmit,
-  onLoadWall,
-}: {
-  open: boolean;
-  wall: Fb[] | null;
-  onClose: () => void;
-  onSubmit: (role: string, score: number, text: string) => Promise<void>;
-  onLoadWall: () => void;
-}) {
-  const { t } = useI18n();
-  const [role, setRole] = useState("哲学入门者");
-  const [score, setScore] = useState(0);
-  const [text, setText] = useState("");
-  const submit = async () => {
-    if (!text.trim()) {
-      alert(t("fb.needText"));
-      return;
-    }
-    await onSubmit(role, score, text.trim());
-    setText("");
-    setScore(0);
-  };
-  return (
-    <div className={`modal ${open ? "show" : ""}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="m-box">
-        <h3>{t("fb.title")}</h3>
-        <p className="m-sub">{t("fb.sub")}</p>
-        <div className="fb-form">
-          <label>{t("fb.role")}</label>
-          <select value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value="哲学入门者">哲学入门者（想读尼采却被劝退）</option>
-            <option value="学生/研究者">学生 / 研究者</option>
-            <option value="爱好者">尼采爱好者</option>
-            <option value="创作者/产品人">创作者 / 产品人</option>
-            <option value="其他">其他</option>
-          </select>
-          <label>{t("fb.score")}</label>
-          <div className="fb-stars">
-            {[1, 2, 3, 4, 5].map((v) => (
-              <span key={v} className={v <= score ? "on" : ""} onClick={() => setScore(v)}>
-                ★
-              </span>
-            ))}
-          </div>
-          <label>{t("fb.text")}</label>
-          <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={t("fb.placeholder")} />
-          <div className="chat-row" style={{ marginTop: 12 }}>
-            <button className="btn fork" onClick={submit}>
-              {t("fb.submit")}
-            </button>
-            <button className="btn" onClick={onLoadWall}>
-              {t("fb.wall")}
-            </button>
-          </div>
-        </div>
-        <div className="fb-wall">
-          {wall === null ? null : wall.length === 0 ? (
-            <div className="fb-item">
-              <div className="fb-text" style={{ color: "var(--faint)" }}>
-                {t("fb.empty")}
-              </div>
-            </div>
-          ) : (
-            wall
-              .slice(-12)
-              .reverse()
-              .map((f, i) => (
-                <div className="fb-item" key={i}>
-                  <div className="fb-meta">
-                    {f.role || "读者"} · {"★".repeat(f.score || 0)}
-                    {"☆".repeat(5 - (f.score || 0))}
-                  </div>
-                  <div className="fb-text">{f.text}</div>
-                </div>
-              ))
-          )}
-        </div>
-      </div>
-    </div>
-  );
+const roles = ["哲学入门者", "学生/研究者", "爱好者", "创作者/产品人", "其他"];
+const blank = { role: roles[0], score: 0, text: "" };
+function readDraft(): typeof blank {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null");
+    if (d && roles.includes(d.role) && validScore(d.score) && typeof d.text === "string" && d.text.length <= 500) return d;
+  } catch {}
+  return blank;
 }
 
-export type Report = {
-  title?: string;
-  summary?: string;
-  themes?: { name: string; note: string }[];
-  why?: string;
-  forkMeaning?: string;
-  recur?: string;
-  ending?: string;
-  closing?: string;
-  localHtml?: string;
-};
+export function FeedbackModal({open, chapter, onClose}: {open: boolean; chapter: number; onClose: () => void}) {
+  const {t} = useI18n();
+  const ref = useFocus<HTMLDivElement>(open, onClose);
+  const [draft, setDraft] = useState(readDraft);
+  const [message, setMessage] = useState("");
+  const [wall, setWall] = useState<Fb[] | null>(null);
+  const [wallError, setWallError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(true);
+  const lock = useRef(false);
+  const reading = useRef<AbortController | null>(null);
+  const change = (patch: Partial<typeof draft>) => {
+    setDraft(prev => ({...prev, ...patch}));
+    setMessage("");
+  };
+  useEffect(() => {
+    try {
+      if (draft === blank) return;
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      setSaved(true);
+    } catch { setSaved(false); }
+  }, [draft]);
+  const load = useCallback(async () => {
+    reading.current?.abort();
+    const ctl = new AbortController();
+    reading.current = ctl;
+    setWallError(false);
+    try {
+      const response = await fetch("/api/feedback", {cache:"no-store", signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(7500)])});
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (!Array.isArray(data)) throw new Error();
+      if (!ctl.signal.aborted) setWall(displayFeedback(data));
+    } catch { if (!ctl.signal.aborted) setWallError(true); }
+  }, []);
+  useEffect(() => {
+    if (open) void load();
+    return () => reading.current?.abort();
+  }, [open, load]);
 
-export function ReportModal({ open, loading, report, onClose }: { open: boolean; loading: boolean; report: Report | null; onClose: () => void }) {
-  const { t } = useI18n();
-  return (
-    <div className={`modal ${open ? "show" : ""}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="m-box">
-        {loading ? (
-          <>
-            <h3>{t("report.title")}</h3>
-            <p className="m-sub">{t("report.loading")}</p>
-          </>
-        ) : report && report.summary ? (
-          <>
-            <h3 className="rep-title">{report.title || "世界线复盘"}</h3>
-            <div className="rep-summary">{report.summary}</div>
-            {(report.themes || []).slice(0, 5).map((th, i) => (
-              <div className="rep-theme" key={i}>
-                <b>{th.name}</b>
-                <span>{th.note}</span>
-              </div>
-            ))}
-            {report.why && (
-              <div className="rep-line">
-                <b>为何如此收场：</b>
-                {report.why}
-              </div>
-            )}
-            {report.forkMeaning && (
-              <div className="rep-line">
-                <b>分叉之意义：</b>
-                {report.forkMeaning}
-              </div>
-            )}
-            {report.recur && (
-              <div className="rep-line">
-                <b>永恒轮回：</b>
-                {report.recur}
-              </div>
-            )}
-            {(report.ending || report.closing) && (
-              <div className="rep-closing">
-                {report.ending} — {report.closing}
-              </div>
-            )}
-          </>
-        ) : report && report.localHtml ? (
-          <>
-            <h3 className="rep-title">{t("report.localTitle")}</h3>
-            <div dangerouslySetInnerHTML={{ __html: report.localHtml }} />
-          </>
-        ) : null}
+  const submit = async () => {
+    if (lock.current) return;
+    if (!draft.text.trim()) { setMessage(t("fb.needText")); return; }
+    lock.current = true;
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/feedback", {
+        method: "POST", headers: {"Content-Type":"application/json"}, signal: AbortSignal.timeout(8500),
+        body: JSON.stringify({...draft, text:draft.text.trim(), chapter}),
+      });
+      if (!response.ok || (await response.json()).ok !== true) throw new Error();
+      setDraft(blank);
+      try { localStorage.removeItem(DRAFT_KEY); } catch { setSaved(false); }
+      setMessage("已提交反馈。");
+      void load();
+    } catch {
+      setMessage("未确认提交成功，草稿已保留。请检查反馈墙后重试。");
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+  if (!open) return null;
+  return <div className="modal show" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="m-box" ref={ref} role="dialog" aria-modal="true" aria-label="读者反馈">
+      <button className="modal-close" aria-label="关闭" onClick={onClose}>✕</button>
+      <h3>{t("fb.title")}</h3>
+      <p className="m-sub">提交后将在反馈墙公开，请勿填写隐私信息。草稿仅保存在本机。</p>
+      <div className="fb-form">
+        <label htmlFor="fb-role">{t("fb.role")}</label>
+        <select id="fb-role" value={draft.role} disabled={busy} onChange={e => change({role:e.target.value})}>
+          {roles.map(role => <option key={role}>{role}</option>)}
+        </select>
+        <label>{t("fb.score")}</label>
+        <div className="fb-stars">
+          {[1,2,3,4,5].map(v => <button key={v} className={v <= draft.score ? "on":""} disabled={busy} aria-label={v+" 星"}
+            aria-pressed={v === draft.score} onClick={() => change({score:v === draft.score ? 0 : v})}>★</button>)}
+        </div>
+        <label htmlFor="fb-text">{t("fb.text")}</label>
+        <textarea id="fb-text" data-focus maxLength={500} value={draft.text} disabled={busy}
+          onChange={e => change({text:e.target.value})} placeholder={t("fb.placeholder")} />
+        <div className="actions">
+          <button className="btn fork" onClick={submit} disabled={busy}>{busy ? "提交中…" : t("fb.submit")}</button>
+          <button className="btn" onClick={load}>{t("fb.wall")}</button>
+        </div>
+        {message && <p role="status">{message}</p>}
+        {!saved && <p role="alert">本机存储不可用，刷新可能丢失草稿。</p>}
+      </div>
+      {wallError && <p className="m-sub" role="status">反馈墙暂不可用，可稍后重试。</p>}
+      <div className="fb-wall">
+        {wall?.length === 0 && !wallError && <p>{t("fb.empty")}</p>}
+        {wall?.map((f,i) => <div className="fb-item" key={i}>
+          <div className="fb-meta">{f.role} · {"★".repeat(f.score)}{"☆".repeat(5-f.score)}</div>
+          <div className="fb-text">{f.text}</div>
+        </div>)}
       </div>
     </div>
-  );
+  </div>;
+}
+
+export function ReportModal({loading, failed, report, model, onClose, onGenerate}: {
+  loading:boolean; failed:boolean; report:Report; model:boolean; onClose:()=>void; onGenerate:()=>void;
+}) {
+  const ref = useFocus<HTMLDivElement>(true, onClose);
+  return <div className="modal show" onClick={e => e.target === e.currentTarget && onClose()}>
+    <div className="m-box" ref={ref} role="dialog" aria-modal="true" aria-label="终幕复盘">
+      <button className="modal-close" aria-label="关闭" onClick={onClose}>✕</button>
+      <h3 className="rep-title">{report.title || "终幕复盘"}</h3>
+      <p className="source-tag">{model ? "模型生成" : "本地规则"} · 虚构思想实验</p>
+      <div className="rep-summary">{report.summary}</div>
+      {report.themes?.slice(0,5).map((th,i) => <div className="rep-theme" key={i}><b>{th.name}</b><span>{th.note}</span></div>)}
+      {report.why && <p className="rep-line">{report.why}</p>}
+      {report.forkMeaning && <p className="rep-line">{report.forkMeaning}</p>}
+      {report.recur && <p className="rep-line">{report.recur}</p>}
+      {(report.ending || report.closing) && <div className="rep-closing">{[report.ending,report.closing].filter(Boolean).join(" — ")}</div>}
+      {failed && <p role="status">模型不可用或内容不完整，已切回本地复盘。</p>}
+      <button className="btn" disabled={loading} onClick={onGenerate}>{loading ? "生成中…" : "请求模型复盘"}</button>
+    </div>
+  </div>;
 }

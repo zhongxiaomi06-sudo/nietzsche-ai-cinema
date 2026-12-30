@@ -1,14 +1,12 @@
 import { Pool } from "pg";
 
-// Single shared pool (server-side only). DATABASE_URL is never exposed to the client.
-const globalForPg = globalThis as unknown as { _pgPool?: Pool };
+const cache = globalThis as typeof globalThis & { cinemaPool?: Pool };
 
-export const pool =
-  globalForPg._pgPool ??
-  new Pool({
-    connectionString: process.env.DATABASE_URL,
-    max: 3,
-    ssl: false,
+// Missing configuration must not fall through to pg's local user/database defaults.
+export function getPool() {
+  if (process.env.CINEMA_FEEDBACK_ENABLED !== "1" || !process.env.DATABASE_URL) return null;
+  return cache.cinemaPool ??= new Pool({
+    connectionString: process.env.DATABASE_URL, max: 3,
+    connectionTimeoutMillis: 2500, statement_timeout: 3000, query_timeout: 3500,
   });
-
-if (process.env.NODE_ENV !== "production") globalForPg._pgPool = pool;
+}
