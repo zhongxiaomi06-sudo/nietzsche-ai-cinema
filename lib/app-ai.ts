@@ -10,8 +10,9 @@ export async function appAiChat(input: {
   capability?: "text" | "vision" | "image_generation";
   messages: AppAiMessage[];
   params?: Record<string, unknown>;
-  viewerUserId?: string;
+  signal: AbortSignal;
 }) {
+  if (process.env.CINEMA_AI_ENABLED !== "1") throw new AppAIUnavailableError();
   const platformBase = process.env.EAZO_APP_AI_API_BASE?.replace(/\/$/, "");
   const appId = process.env.EAZO_APP_ID || process.env.NEXT_PUBLIC_EAZO_APP_ID;
   const privateKey = process.env.EAZO_PRIVATE_KEY;
@@ -35,25 +36,14 @@ export async function appAiChat(input: {
       app_id: appId,
       model_key: modelKey,
       messages: input.messages,
-      viewer_user_id: input.viewerUserId,
       stream: false,
       params: input.params ?? {},
     }),
     cache: "no-store",
+    signal: input.signal,
+    redirect: "error",
   });
 
-  if (!res.ok) {
-    const body = await res
-      .clone()
-      .json()
-      .catch(() => null);
-    const code = body?.detail?.code || body?.code;
-    if (res.status === 402 && code === "app_ai_unavailable") {
-      throw new AppAIUnavailableError();
-    }
-    const text = await res.text().catch(() => "");
-    throw new Error(`App AI request failed: ${res.status} ${text.slice(0, 200)}`);
-  }
-
+  if (!res.ok) throw new AppAIUnavailableError();
   return res.json();
 }
