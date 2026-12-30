@@ -598,7 +598,7 @@ function setupObserver(){
 }
 
 /* ===================== DeepSeek 复盘 ===================== */
-const DEEPSEEK={key:"__DEEPSEEK_KEY__",model:"deepseek-v4-pro",base:"https://api.deepseek.com"};
+const DEEPSEEK={key:"__DEEPSEEK_KEY__",model:"deepseek-chat",base:"https://api.deepseek.com"};
 const SYSTEM_REPORT_DEEPSEEK=`你是「数字孪生」的 ReportAgent。基于一条已跑完的尼采最后一年平行世界线，写出一份深度复盘：
 为何这条世界线如此收场？哪些宏观文明力场（上帝之死、虚无主义、权力意志、永恒轮回、颓废、民族与帝国、反犹与挪用、声名身后）在其中被激活？
 「上帝视角」变量（若有）如何改写了命运？这串演化对「尼采」意味着什么？
@@ -615,7 +615,7 @@ async function deepseekReportClient(b){
   const traj=b.feed.map(f=>{const evs=(f.events||[]).map(e=>`[${e.kind}]${e.text}`).join(' ');return `· 第${f.reqTick+1}幕 ${f.calendar?.date||''}《${f.calendar?.label||''}》${f.calendar?.final?'〔终幕〕':''}｜${evs}`;}).join('\n');
   const godLine=(b.godLog&&b.godLog.length)?b.godLog.join('；'):'（无——最忠于史料，无人从外部改写）';
   const user=`【宏观文明力场库】${themes}\n\n【终态生命向量】${stateLine}\n\n【上帝视角注入】${godLine}\n\n【这条世界线的演化轨迹】\n${traj}\n\n请写出这份终幕复盘，只返回 JSON。`;
-  const payloadJson=JSON.stringify({model:DEEPSEEK.model,messages:[{role:'system',content:SYSTEM_REPORT_DEEPSEEK},{role:'user',content:user}],response_format:{type:'json_object'},thinking:{type:'enabled'},reasoning_effort:'medium',temperature:0.85,max_tokens:3500});
+  const payloadJson=JSON.stringify({model:DEEPSEEK.model,messages:[{role:'system',content:SYSTEM_REPORT_DEEPSEEK},{role:'user',content:user}],response_format:{type:'json_object'},temperature:0.85,max_tokens:2200});
   let rep=null;
   for(let attempt=0;attempt<2&&!rep;attempt++){
     try{

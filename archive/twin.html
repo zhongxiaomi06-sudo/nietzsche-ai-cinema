@@ -871,7 +871,7 @@ function computeEnding(s){
 /* ---------- DeepSeek ReportAgent（直连注入 AI，替换内置引擎合成） ---------- */
 const DEEPSEEK = {
   key: "__DEEPSEEK_KEY__", // DeepSeek 密钥占位符：本地运行时替换为你的 key，或改用 cinema.html + server.py 代理（密钥不落前端）
-  model: "deepseek-v4-pro",
+  model: "deepseek-chat",
   base: "https://api.deepseek.com",
 };
 const SYSTEM_REPORT_DEEPSEEK = `你是「数字孪生」的 ReportAgent。基于一条已跑完的尼采最后一年平行世界线，写出一份深度复盘：
@@ -899,7 +899,7 @@ async function deepseekReportClient(b){
     model:DEEPSEEK.model,
     messages:[{role:'system',content:SYSTEM_REPORT_DEEPSEEK},{role:'user',content:user}],
     response_format:{type:'json_object'},
-    thinking:{type:'enabled'}, reasoning_effort:'medium', temperature:0.85, max_tokens:3500
+    temperature:0.85, max_tokens:2200
   });
   let rep=null;
   for(let attempt=0; attempt<2 && !rep; attempt++){
